@@ -825,7 +825,9 @@ function xrInfo(text,fname){const T=' '+text.replace(/\s+/g,' ')+' ',STOP='(?=\\
   const sx=(T.match(/\b(?:sex|gender)\s*[:\-–/]?\s*(male|female|m|f)\b/i)||T.match(/\b\d{1,2}\s*(?:y|yrs|years?)?\s*\/\s*(m|f|male|female)\b/i)||[])[1]||'';
   const dm=T.match(/\b(?:date|dt|study\s*date|exam\s*date|report\s*date)\s*[:\-–]?\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/i);let date='';
   if(dm){let[,d,m,y]=dm;if(y.length===2)y='20'+y;if(+m>12&&+d<=12)[d,m]=[m,d];if(+d>=1&&+d<=31&&+m>=1&&+m<=12)date=`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`}
-  return{name:name?xrTitle(name):'',age:age&&+age>=3&&+age<=90?age:'',sex:/^f/i.test(sx)?'F':/^m/i.test(sx)?'M':'',date,ceph:/lat(eral)?\.?\s*ceph|cephalo|lateral\s*(skull|view)/i.test(T),opg:/\bopg\b|orthopan|panoram|\bdpt\b/i.test(T)}}
+  let dob='';{const m=(fname||'').match(/(19\d\d|20\d\d)-(\d\d)-(\d\d)/);if(m&&+m[1]<new Date().getFullYear()-2&&+m[2]>=1&&+m[2]<=12)dob=m[0]}
+  const dobAge=dob?String(Math.floor((Date.now()-new Date(dob))/31557600000)):'';
+  return{dob,name:name?xrTitle(name):'',age:age&&+age>=3&&+age<=90?age:dobAge&&+dobAge>=3&&+dobAge<=90?dobAge:'',sex:/^f/i.test(sx)?'F':/^m/i.test(sx)?'M':'',date,ceph:/lat(eral)?\.?\s*ceph|cephalo|lateral\s*(skull|view)/i.test(T),opg:/\bopg\b|orthopan|panoram|\bdpt\b/i.test(T)}}
 function xrCanvasOf(img){if(!img||!img.width||!img.height)return null;const w=img.width,h=img.height,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');
   if(img.bitmap){x.drawImage(img.bitmap,0,0);return c}if(!img.data)return null;const id=x.createImageData(w,h),d=id.data,s=img.data;
   if(img.kind===3)d.set(s.subarray(0,d.length));else if(img.kind===2){for(let i=0,j=0;i<w*h;i++,j+=3){d[i*4]=s[j];d[i*4+1]=s[j+1];d[i*4+2]=s[j+2];d[i*4+3]=255}}
@@ -867,12 +869,12 @@ async function xrClaudeInfo(c){if(!lsGet('oa-claude-key'))return null;if(lsGet('
 const xrDone=()=>new Set(cases.flatMap(c=>c.imports||[]));
 // one report → the right case; returns a line for the summary
 async function xrImportOne(u8,fname){const h=await xrHash(u8);if(xrDone().has(h))return{msg:`${fname}: already imported — skipped`,skip:true};
-  const pages=await xrReadPdf(u8),text=pages.map(p=>p.text).join(' ');let info=xrInfo(text,fname);const{ceph,opg}=xrPick(pages,info);
+  const pages=await xrReadPdf(u8);for(const pg of pages)pg.text+=' '+(fname||'').replace(/[_()]/g,' ');const text=pages.map(p=>p.text).join(' ');let info=xrInfo(text,fname);const{ceph,opg}=xrPick(pages,info);
   if(!ceph&&!opg)return{msg:`${fname}: no lateral ceph or OPG found`,skip:true};
   if(!info.name&&lsGet('oa-claude-key')){const ci=await xrClaudeInfo(await pages.first());if(ci&&ci.name)info={...info,...Object.fromEntries(Object.entries(ci).filter(([,v])=>v))}}
   let c=info.name?cases.find(x=>xrNorm(x.pt&&x.pt.name)===xrNorm(info.name)):null,made=false;
   if(!c){if(cur&&((!info.name&&!xrImport.batch)||syncBlank(cur)||xrNorm(cur.pt.name)===xrNorm(info.name)))c=cur;else{c=blankCase();cases.push(c);made=true}}
-  c.pt=c.pt||{h:{}};if(info.name&&!c.pt.name)c.pt.name=info.name;if(info.age&&!c.pt.age)c.pt.age=info.age;if(info.sex&&!c.pt.sex)c.pt.sex=info.sex;if(info.date&&!c.pt.recDate)c.pt.recDate=info.date;
+  c.pt=c.pt||{h:{}};if(info.name&&!c.pt.name)c.pt.name=info.name;if(info.age&&!c.pt.age)c.pt.age=info.age;if(info.sex&&!c.pt.sex)c.pt.sex=info.sex;if(info.date&&!c.pt.recDate)c.pt.recDate=info.date;if(info.dob&&!c.pt.dob)c.pt.dob=info.dob;
   c.ceph=c.ceph||{pts:{},auto:{}};c.opg=c.opg||{teeth:{},f:{}};const got=[],kept=[];
   for(const[kind,cv]of[['ceph',ceph],['opg',opg]]){if(!cv)continue;if(c[kind].img){kept.push(kind==='ceph'?'ceph':'OPG');continue}
     const k='b:'+uid();await DB.putBlob(k,await canvasBlob(cv,'image/jpeg',0.92));c[kind].img=k;got.push(kind==='ceph'?'lateral ceph':'OPG')}
