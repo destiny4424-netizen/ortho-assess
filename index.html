@@ -517,6 +517,7 @@ dialog::backdrop{background:#000a}
   <b>Case</b>
   <button class="btn" id="waBtn">📲 Get files from WhatsApp</button>
   <button class="btn" id="sumBtn2">🧾 One-page summary sheet</button>
+  <label class="btn" style="text-align:center"><input type="file" id="xrFile" accept=".pdf,.zip,application/pdf,application/zip" multiple hidden>📥 Import X-ray reports (PDFs or WhatsApp chat ZIP)</label>
   <button class="btn" id="expBtn">Export this case (backup file)</button>
   <label class="btn" style="text-align:center"><input type="file" id="impFile" accept=".json,application/json" hidden>Import case file(s)</label>
   <b style="margin-top:6px">Settings</b>
@@ -543,11 +544,18 @@ dialog::backdrop{background:#000a}
     <button class="btn sm" id="edReset">Reset</button><span style="flex:1"></span><button class="btn sm" id="edCancel">Cancel</button><button class="btn sm primary" id="edSave">Save</button></div>
   <div class="note">Drag inside the box to move it, drag a corner to resize, or drag outside to draw a new crop. Roll turns the picture; Pitch and Yaw correct a head tipped up/down or turned sideways (perspective), trimming the empty corners.</div>
 </div></dialog>
+<dialog id="xrDlg"><div style="padding:16px;display:flex;flex-direction:column;gap:10px;width:min(560px,calc(100vw - 32px))">
+  <b>📥 X-ray reports</b><div id="xrHead"></div>
+  <div id="xrOut" style="max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:4px"></div>
+  <button class="btn" onclick="this.closest('dialog').close()">Close</button>
+</div></dialog>
 <dialog id="waDlg"><div style="padding:16px;display:flex;flex-direction:column;gap:10px">
   <b>📲 Get files from WhatsApp</b>
   <div><b>Android</b> — add Ortho Assess to the home screen once (Chrome ⋮ → Add to Home screen / Install app). Then in WhatsApp long-press the STL, X-ray, photo, PDF or ZIP → Share → <b>Ortho Assess</b>. It opens and adds the files to the case on screen.</div>
   <div><b>iPhone</b> — in WhatsApp tap the file → Share → <b>Save to Files</b>. Then tap <b>⬆ Add files</b> here and pick it from Files (Recents). Photos: Share → Save image, then Add files → Photo Library.</div>
   <div><b>Computer (WhatsApp Web / Desktop)</b> — drag the file from WhatsApp straight onto this page.</div>
+  <div><b>Lateral ceph / OPG report PDFs</b> (e.g. from Nagai Scans) — add them the same way. Each PDF is read automatically: the ceph and OPG are taken out and put into that patient's case (found by the name on the report, or a new case), and a report already imported is skipped.</div>
+  <div><b>All the old reports at once</b> — open the scan centre's chat → tap its name at the top → <b>Export chat</b> → <b>Attach media</b> → Save to Files (iPhone) or save/share the ZIP (Android). Then tap <b>⬆ Add files</b> and pick that ZIP.</div>
   <div class="row"><label class="btn primary"><input type="file" id="waPick" multiple hidden>⬆ Add files now</label><button class="btn" onclick="this.closest('dialog').close()">Close</button></div>
 </div></dialog>
 <dialog id="keyDlg"><form method="dialog" id="keyForm" style="padding:16px;display:flex;flex-direction:column;gap:10px">
@@ -775,10 +783,93 @@ async function modelEntries(file){const buf=await file.arrayBuffer(),u8=new Uint
 const sideOf=n=>/(upper|maxill|\bmax\b|\bupr\b|top|_u\b|-u\b|\bu\.)/i.test(n)?'upper':/(lower|mandib|\bmand\b|\blwr\b|bottom|_l\b|-l\b|\bl\.)/i.test(n)?'lower':null;
 async function addModels(files,want){let n=0;for(const f of files){let list;try{list=await modelEntries(f)}catch(e){toast(f.name+': '+e.message);continue}
   for(const m of list){const side=want&&list.length===1?want:sideOf(m.name)||(!cur.models.upper?'upper':!cur.models.lower?'lower':'upper');await loadModel(side,new File([m.buf],m.name));n++;want=null}}return n}
+/* ---------- X-ray reports from the scan centre: PDFs, or a whole WhatsApp chat export (ZIP) ----------
+   Every page is read: the radiographs inside the PDF are taken out at full quality, a lateral ceph is told from an OPG
+   (shape, grey picture, words on the page), and the patient's name, age, sex and date are read from the report text
+   (or the file name; Claude AI only if neither has a name). Each report goes into that patient's case — a new case if
+   there is none — and a report already imported is skipped. */
+const XR_HON=/^(mr|mrs|ms|miss|master|mast|baby|bby|kum|kumari|dr|smt|sri|shri)\.?\s+/i;
+const xrNorm=s=>(s||'').trim().replace(XR_HON,'').replace(XR_HON,'').toLowerCase().replace(/[^a-z]/g,'');
+const xrTitle=s=>s.replace(/\s+/g,' ').trim().replace(XR_HON,'').replace(/\b([a-z])([a-z]*)/gi,(m,a,b)=>a.toUpperCase()+b.toLowerCase());
+async function xrHash(u8){const h=await crypto.subtle.digest('SHA-256',u8);return[...new Uint8Array(h)].slice(0,16).map(b=>b.toString(16).padStart(2,'0')).join('')}
+function xrInfo(text,fname){const T=' '+text.replace(/\s+/g,' ')+' ',STOP='(?=\\s*(?:age|sex|gender|date|dt|ref|referred|id|uhid|reg|mobile|mob|ph|phone|dob|study|exam|\\d|[,|/:;(]|$))';
+  let name='';for(const re of[new RegExp("(?:patient'?s?\\s*name|pt\\.?\\s*name|name\\s*of\\s*(?:the\\s*)?patient|p\\.?\\s*name|\\bname)\\s*[:\\-–.]*\\s*((?:(?:mr|mrs|ms|miss|master|baby|kum|dr|smt)\\.?\\s+)?[A-Za-z][A-Za-z.' ]{1,40}?)"+STOP,'i')]){const r=T.match(re);if(r){name=r[1];break}}
+  if(!name&&fname){const b=fname.replace(/\.[a-z0-9]+$/i,'').replace(/^\d{5,}-/,'').replace(/(lat(eral)?\.?\s*ceph(alo\w*)?|cephalo\w*|\bopg\b|orthopan\w*|panoram\w*|\bdpt\b|x-?ray|xray|report|nagai|scans?|whatsapp|document|\d+|[_\-.()])/gi,' ').replace(/\b(img|pdf|doc|photo|vid|wa|scan|file|image|ptt|aud)\b/gi,' ').replace(/\s+/g,' ').trim();if(/[a-z]{3,}/i.test(b)&&b.split(' ').length<=5)name=b}
+  const age=(T.match(/\bage\s*[:\-–/]?\s*(\d{1,2})\b/i)||T.match(/\b(\d{1,2})\s*(?:y|yr|yrs|years?)\b/i)||[])[1]||'';
+  const sx=(T.match(/\b(?:sex|gender)\s*[:\-–/]?\s*(male|female|m|f)\b/i)||T.match(/\b\d{1,2}\s*(?:y|yrs|years?)?\s*\/\s*(m|f|male|female)\b/i)||[])[1]||'';
+  const dm=T.match(/\b(?:date|dt|study\s*date|exam\s*date|report\s*date)\s*[:\-–]?\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/i);let date='';
+  if(dm){let[,d,m,y]=dm;if(y.length===2)y='20'+y;if(+m>12&&+d<=12)[d,m]=[m,d];if(+d>=1&&+d<=31&&+m>=1&&+m<=12)date=`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`}
+  return{name:name?xrTitle(name):'',age:age&&+age>=3&&+age<=90?age:'',sex:/^f/i.test(sx)?'F':/^m/i.test(sx)?'M':'',date,ceph:/lat(eral)?\.?\s*ceph|cephalo|lateral\s*(skull|view)/i.test(T),opg:/\bopg\b|orthopan|panoram|\bdpt\b/i.test(T)}}
+function xrCanvasOf(img){if(!img||!img.width||!img.height)return null;const w=img.width,h=img.height,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');
+  if(img.bitmap){x.drawImage(img.bitmap,0,0);return c}if(!img.data)return null;const id=x.createImageData(w,h),d=id.data,s=img.data;
+  if(img.kind===3)d.set(s.subarray(0,d.length));else if(img.kind===2){for(let i=0,j=0;i<w*h;i++,j+=3){d[i*4]=s[j];d[i*4+1]=s[j+1];d[i*4+2]=s[j+2];d[i*4+3]=255}}
+  else if(img.kind===1){const rb=(w+7)>>3;for(let y=0;y<h;y++)for(let q=0;q<w;q++){const v=(s[y*rb+(q>>3)]>>(7-(q&7)))&1?255:0,o=(y*w+q)*4;d[o]=d[o+1]=d[o+2]=v;d[o+3]=255}}else return null;
+  x.putImageData(id,0,0);return c}
+function xrLook(c){const k=document.createElement('canvas');k.width=k.height=48;const x=k.getContext('2d');x.drawImage(c,0,0,48,48);const d=x.getImageData(0,0,48,48).data;let s=0,dark=0;
+  for(let i=0;i<d.length;i+=4){s+=Math.abs(d[i]-d[i+1])+Math.abs(d[i+1]-d[i+2]);if(d[i]+d[i+1]+d[i+2]<150)dark++}return{grey:s/(d.length/4)<12,dark:dark/(d.length/4),w:c.width,h:c.height,ar:c.width/c.height}}
+// all pages of a PDF → text and radiographs
+async function xrReadPdf(u8){await loadLib(LIB.pdf);pdfjsLib.GlobalWorkerOptions.workerSrc=LIB.pdfw;const doc=await pdfjsLib.getDocument({data:u8.slice()}).promise,O=pdfjsLib.OPS,pages=[];
+  for(let n=1;n<=Math.min(doc.numPages,30);n++){const pg=await doc.getPage(n);let text='';try{text=(await pg.getTextContent()).items.map(i=>i.str).join(' ')}catch(e){}
+    const imgs=[];try{const ops=await pg.getOperatorList(),seen=new Set();for(let i=0;i<ops.fnArray.length;i++){const f=ops.fnArray[i];if(f!==O.paintImageXObject&&f!==O.paintJpegXObject&&f!==O.paintImageXObjectRepeat)continue;
+      const nm=ops.argsArray[i][0];if(typeof nm!=='string'||seen.has(nm))continue;seen.add(nm);const src=nm.startsWith('g_')?pg.commonObjs:pg.objs;
+      const im=await new Promise(r=>{try{if(src.has&&src.has(nm))r(src.get(nm));else src.get(nm,r)}catch(e){r(null)}setTimeout(()=>r(null),8000)});const c=xrCanvasOf(im);if(c)imgs.push(c)}}catch(e){}
+    if(!imgs.some(c=>Math.min(c.width,c.height)>=300)){const v0=pg.getViewport({scale:1}),v=pg.getViewport({scale:Math.min(4,2600/Math.max(v0.width,v0.height))}),c=document.createElement('canvas');c.width=Math.round(v.width);c.height=Math.round(v.height);
+      await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;c.wholePage=true;imgs.push(c)}
+    pages.push({text,imgs})}
+  pages.first=async()=>{const pg=await doc.getPage(1),v0=pg.getViewport({scale:1}),v=pg.getViewport({scale:Math.min(3,1800/Math.max(v0.width,v0.height))}),c=document.createElement('canvas');c.width=Math.round(v.width);c.height=Math.round(v.height);await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;return c};
+  return pages}
+// a scanned page: crop to the X-ray itself (the block of rows and columns that are not white paper)
+function xrTrim(c){const k=Math.min(1,300/Math.max(c.width,c.height)),w=Math.max(1,Math.round(c.width*k)),h=Math.max(1,Math.round(c.height*k)),t=document.createElement('canvas');t.width=w;t.height=h;const x=t.getContext('2d');x.drawImage(c,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data,ink=(i)=>0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]<200,row=new Float32Array(h),col=new Float32Array(w);
+  for(let y=0;y<h;y++)for(let q=0;q<w;q++)if(ink((y*w+q)*4))row[y]++;
+  const run=(a,n,m)=>{let best=[0,-1],s=-1;for(let i=0;i<=n;i++){const on=i<n&&a[i]/m>0.5;if(on&&s<0)s=i;if(!on&&s>=0){if(i-s>best[1]-best[0]+1)best=[s,i-1];s=-1}}return best};
+  const[y0,y1]=run(row,h,w);if(y1<0)return c;for(let y=y0;y<=y1;y++)for(let q=0;q<w;q++)if(ink((y*w+q)*4))col[q]++;const[x0,x1]=run(col,w,y1-y0+1);if(y1<0||x1<0)return c;const cw=(x1-x0+1)/k,ch=(y1-y0+1)/k;if(cw*ch>0.9*c.width*c.height||cw<150||ch<150)return c;
+  const o=document.createElement('canvas');o.width=Math.round(cw);o.height=Math.round(ch);o.getContext('2d').drawImage(c,x0/k,y0/k,cw,ch,0,0,o.width,o.height);return o}
+// pick the best lateral ceph and OPG from the pages
+function xrPick(pages,info){let ceph=null,opg=null;const area=c=>c.width*c.height;
+  for(const p of pages){const kw={ceph:/lat(eral)?\.?\s*ceph|cephalo|lateral\s*(skull|view)/i.test(p.text),opg:/\bopg\b|orthopan|panoram|\bdpt\b/i.test(p.text)};
+    for(const c0 of p.imgs){const c=xrTrim(c0),L=xrLook(c);if(!L.grey||Math.min(L.w,L.h)<300||L.dark<0.15)continue;// radiographs are grey and mostly dark; skip logos, photos and white pages
+      let kind=L.ar>1.6?'opg':'ceph';if(kw.ceph&&!kw.opg)kind=L.ar>2.1?'opg':'ceph';if(kw.opg&&!kw.ceph)kind=L.ar<1.15?'ceph':'opg';
+      if(kind==='ceph'&&(!ceph||area(c)>area(ceph)))ceph=c;if(kind==='opg'&&(!opg||area(c)>area(opg)))opg=c}}
+  return{ceph,opg}}
+async function xrClaudeInfo(c){if(!lsGet('oa-claude-key'))return null;if(lsGet('oa-ai-okrep')!=='1'){if(!confirm('A report has no readable patient name. Send its first page (the report image only) from this device to Claude AI (Anthropic) to read the name? (Cancel puts it in the open case.)'))return null;lsSet('oa-ai-okrep','1')}
+  const k=Math.min(1,1400/Math.max(c.width,c.height)),s=document.createElement('canvas');s.width=Math.round(c.width*k);s.height=Math.round(c.height*k);s.getContext('2d').drawImage(c,0,0,s.width,s.height);
+  const schema={type:'object',properties:{patient_name:{type:'string'},age:{type:'string'},sex:{type:'string',enum:['M','F','']},date:{type:'string'}},required:['patient_name','age','sex','date'],additionalProperties:false};
+  try{const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':lsGet('oa-claude-key'),'anthropic-version':'2023-06-01','anthropic-beta':'server-side-fallback-2026-07-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:1000,fallbacks:'default',output_config:{format:{type:'json_schema',schema}},messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:s.toDataURL('image/jpeg',0.9).split(',')[1]}},{type:'text',text:'This is a page of a dental X-ray report from a scan centre. Read the patient name, age (years, digits only), sex (M/F) and the report date (YYYY-MM-DD). Leave a field empty if it is not printed.'}]}]})});
+    if(!r.ok)return null;const res=await r.json();const o=JSON.parse((res.content||[]).filter(x=>x.type==='text').map(x=>x.text).join(''));return{name:o.patient_name?xrTitle(o.patient_name):'',age:/^\d{1,2}$/.test(o.age)?o.age:'',sex:o.sex||'',date:/^\d{4}-\d\d-\d\d$/.test(o.date)?o.date:''}}catch(e){return null}}
+const xrDone=()=>new Set(cases.flatMap(c=>c.imports||[]));
+// one report → the right case; returns a line for the summary
+async function xrImportOne(u8,fname){const h=await xrHash(u8);if(xrDone().has(h))return{msg:`${fname}: already imported — skipped`,skip:true};
+  const pages=await xrReadPdf(u8),text=pages.map(p=>p.text).join(' ');let info=xrInfo(text,fname);const{ceph,opg}=xrPick(pages,info);
+  if(!ceph&&!opg)return{msg:`${fname}: no lateral ceph or OPG found`,skip:true};
+  if(!info.name&&lsGet('oa-claude-key')){const ci=await xrClaudeInfo(await pages.first());if(ci&&ci.name)info={...info,...Object.fromEntries(Object.entries(ci).filter(([,v])=>v))}}
+  let c=info.name?cases.find(x=>xrNorm(x.pt&&x.pt.name)===xrNorm(info.name)):null,made=false;
+  if(!c){if(cur&&((!info.name&&!xrImport.batch)||syncBlank(cur)||xrNorm(cur.pt.name)===xrNorm(info.name)))c=cur;else{c=blankCase();cases.push(c);made=true}}
+  c.pt=c.pt||{h:{}};if(info.name&&!c.pt.name)c.pt.name=info.name;if(info.age&&!c.pt.age)c.pt.age=info.age;if(info.sex&&!c.pt.sex)c.pt.sex=info.sex;if(info.date&&!c.pt.recDate)c.pt.recDate=info.date;
+  c.ceph=c.ceph||{pts:{},auto:{}};c.opg=c.opg||{teeth:{},f:{}};const got=[],kept=[];
+  for(const[kind,cv]of[['ceph',ceph],['opg',opg]]){if(!cv)continue;if(c[kind].img){kept.push(kind==='ceph'?'ceph':'OPG');continue}
+    const k='b:'+uid();await DB.putBlob(k,await canvasBlob(cv,'image/jpeg',0.92));c[kind].img=k;got.push(kind==='ceph'?'lateral ceph':'OPG')}
+  c.imports=[...(c.imports||[]),h];c.updated=Date.now();await DB.put(c);
+  const who=c.pt.name||'the open case';return{c,made,msg:`${who}${made?' (new case)':''}: ${got.length?'added '+got.join(' + '):'nothing new'}${kept.length?` — already had a ${kept.join(' and ')}, kept it`:''}${info.date?' · '+info.date:''}`}}
+// a mixed batch: PDFs, and ZIPs (WhatsApp "Export chat" with media)
+let xrQ=Promise.resolve();
+function xrImport(files){xrQ=xrQ.then(()=>xrImportRun(files)).catch(e=>toast('Import: '+e.message));return xrQ}
+async function xrImportRun(files){const list=[];for(const f of files){const u8=new Uint8Array(await f.arrayBuffer()),t=sniff(u8,f.name);
+    if(t==='pdf')list.push({name:f.name,u8});else if(t==='zip'){await loadLib(LIB.zip);const all=fflate.unzipSync(u8,{filter:z=>/\.pdf$/i.test(z.name)&&!/(^|\/)(__MACOSX|\.)/.test(z.name)});for(const[n,d]of Object.entries(all))list.push({name:n.split('/').pop(),u8:d})}}
+  if(!list.length)return toast('No PDF reports found');const dlg=$('#xrDlg'),out=$('#xrOut');out.innerHTML='';$('#xrHead').textContent=`Importing ${list.length} report${list.length>1?'s':''}…`;dlg.showModal();await saveNow();
+  let lastCase=null,nNew=0,nAdd=0;const was=cur;xrImport.batch=list.length>1;
+  for(let i=0;i<list.length;i++){$('#xrHead').textContent=`Importing ${i+1} of ${list.length}…`;let r;try{r=await xrImportOne(list[i].u8,list[i].name)}catch(e){r={msg:list[i].name+': could not read — '+e.message,skip:true}}
+    const li=document.createElement('div');li.className='note';li.textContent=(r.skip?'– ':'✓ ')+r.msg;out.prepend(li);if(r.c){lastCase=r.c;nAdd++;if(r.made)nNew++}}
+  $('#xrHead').textContent=`Done: ${nAdd} report${nAdd===1?'':'s'} added${nNew?`, ${nNew} new case${nNew>1?'s':''}`:''}, ${list.length-nAdd} skipped.`;
+  renderCaseSel();syncSoon();if(lastCase){cur=null;await openCase(nAdd===1?lastCase:(was&&cases.includes(was)?was:lastCase));if(nAdd===1)showTab(lastCase.ceph&&lastCase.ceph.img?'ceph':'opg')}}
+async function zipHasPdf(f){try{await loadLib(LIB.zip);let has=false;fflate.unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:z=>{if(/\.pdf$/i.test(z.name))has=true;return false}});return has}catch(e){return false}}
 /* sort a mixed batch of files into the right places */
 async function isGreyWide(blob){const u=URL.createObjectURL(blob);try{const i=await loadImg(u),c=document.createElement('canvas');c.width=48;c.height=48;const x=c.getContext('2d');x.drawImage(i,0,0,48,48);const d=x.getImageData(0,0,48,48).data;let s=0;for(let k=0;k<d.length;k+=4)s+=Math.abs(d[k]-d[k+1])+Math.abs(d[k+1]-d[k+2]);return{grey:s/(d.length/4)<10,wide:i.width/i.height>1.6}}finally{URL.revokeObjectURL(u)}}
 const PHOTO_HINTS=[['es',/smil/i],['e45',/(45|3.?4|oblique)/i],['ep',/(profile|lateral face|side face)/i],['ioj',/(overjet|oj)/i],['iu',/(upper|max).*occ|occ.*(upper|max)/i],['ilo',/(lower|mand).*occ|occ.*(lower|mand)/i],['ir',/right/i],['il',/left/i],['if',/(front|anterior).*(intra|teeth)|intra.*front/i],['ef',/(front|face)/i]];
-async function routeFiles(files){if(!cur)return;const done={photo:0,ceph:0,opg:0,model:0},bad=[];toast('Adding '+files.length+' file'+(files.length>1?'s':'')+'…');
+async function routeFiles(files){if(!cur)return;{const reps=[],rest=[];for(const f of files){const t=sniff(new Uint8Array(await f.slice(0,512).arrayBuffer()),f.name);if(t==='pdf'||(t==='zip'&&await zipHasPdf(f)))reps.push(f);else rest.push(f)}
+    if(reps.length)await xrImport(reps);if(!rest.length)return;files=rest}
+  const done={photo:0,ceph:0,opg:0,model:0},bad=[];toast('Adding '+files.length+' file'+(files.length>1?'s':'')+'…');
   for(const f of files){try{const head=new Uint8Array(await f.slice(0,512).arrayBuffer()),t=sniff(head,f.name),n=f.name.toLowerCase();
       if(['zip','stl','obj','ply','3mf'].includes(t)){done.model+=await addModels([f]);continue}
       const d=await decodeImage(f);let where=/(ceph|lat(eral)?[ _-]?(ceph|skull|xray|x-ray)|\blat\b)/.test(n)?'ceph':/(opg|pano|\bdpt\b|orthopan)/.test(n)?'opg':null;
@@ -1073,6 +1164,7 @@ $('#simPh').oninput=async e=>{simPhA=+e.target.value/100;await simLoadPhoto();if
 $('#simIdeal').onclick=()=>{simIdeal()};$('#simReset').onclick=()=>{const s=simState();s.pts={};s.st={};save();simReport();cephView.draw()};
 $('#simPNG').onclick=()=>{if(!cephView.img)return;const a=document.createElement('a');a.href=cephView.cv.toDataURL('image/png');a.download=(cur.pt.name||'case').replace(/[^\w-]+/g,'_')+'-simulation-'+(simAfter?'after':'before')+'.png';a.click()};$('#oEdit').onclick=()=>editXray('opg');
 $('#pvEdit').onclick=async()=>{const slot=phSlot,b=await DB.getBlob(cur.photos[slot]);$('#pvDlg').close();openEditor(b,SLOTS.find(s=>s[0]===slot)[1],async(blob,map)=>{if(slot==='ep'&&cur.fx.pred&&cur.fx.pred.pts){const keep=cur.fx.pred.pts;for(const k in keep)keep[k]=map(keep[k]);const old=cur.photos.ep,k2='b:'+uid();await DB.putBlob(k2,blob);cur.photos.ep=k2;await DB.delBlob(old);saveNow();renderPhotos();predImg=null;renderPred()}else await storePhoto(slot,blob);toast('Picture saved')})};
+$('#xrFile').onchange=e=>{const fs=[...e.target.files];e.target.value='';$('#moreDlg').close();if(fs.length)xrImport(fs)};
 $('#waBtn').onclick=()=>{$('#moreDlg').close();$('#waDlg').showModal()};$('#waPick').onchange=e=>{const fs=[...e.target.files];e.target.value='';$('#waDlg').close();if(fs.length)routeFiles(fs)};
 $('#mAuto').onclick=autoMeasure;
 

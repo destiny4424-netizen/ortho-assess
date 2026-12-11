@@ -21,6 +21,12 @@ Orthodontic case assessment that runs in the browser — one HTML file, no build
 - **From WhatsApp:** on Android, install the app (Chrome ⋮ → Add to Home screen), then WhatsApp → Share →
   Ortho Assess (Web Share Target, `manifest.json` + `sw.js`; the service worker caches nothing). On iPhone,
   WhatsApp → Share → Save to Files, then ⬆ Add files. On a computer, drag from WhatsApp Web / Desktop.
+- **X-ray report PDFs** (e.g. from the scan centre on WhatsApp): add the PDF, or a WhatsApp *Export chat → Attach media*
+  ZIP for all the old ones, with ⬆ Add files or ⋯ → Import X-ray reports. Every page is read; the lateral ceph and OPG
+  are taken out at full quality (shape, grey picture, words on the page; a scanned page is cropped to the X-ray) and
+  filed into the patient's case by the name, age, sex and date on the report (or the file name; Claude AI reads the
+  page only when neither has a name). A new case is made if needed; a report already imported is skipped; an
+  existing ceph or OPG is never overwritten.
 - ✂️ Edit crops, rotates, straightens and flips photos, cephs and OPGs; ceph landmarks move with the picture.
 
 ## Privacy
