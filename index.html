@@ -500,6 +500,23 @@ dialog::backdrop{background:#000a}
 <dialog id="pvDlg"><div class="pv" id="pvBox"><img id="pvImg" alt=""><svg class="gridov" viewBox="0 0 100 100" preserveAspectRatio="none"><g stroke="#0ff" stroke-width=".25" fill="none" opacity=".85"><line x1="50" y1="0" x2="50" y2="100"/><line x1="0" y1="33.3" x2="100" y2="33.3"/><line x1="0" y1="66.6" x2="100" y2="66.6"/><line x1="25" y1="0" x2="25" y2="100" stroke-dasharray="1 1"/><line x1="75" y1="0" x2="75" y2="100" stroke-dasharray="1 1"/></g></svg></div>
   <div class="row" style="padding:10px"><b id="pvTitle" style="flex:1"></b><button class="btn sm" id="pvGrid" aria-pressed="false">Grid</button><button class="btn sm" id="pvEdit">✂️ Edit</button><label class="btn sm"><input type="file" id="pvRep" hidden>Replace</label><button class="btn sm danger" id="pvDel">Remove</button><button class="btn sm primary" id="pvClose">Close</button></div></dialog>
 
+<dialog id="scDlg"><div style="padding:16px;display:flex;flex-direction:column;gap:10px;width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:auto">
+  <b>📲 "Send to Ortho Assess" — one tap from WhatsApp</b>
+  <div class="note">Make this shortcut once on the iPhone. Then in WhatsApp: tap the report PDF → Share (↑) → <b>Send to Ortho Assess</b>. The report waits on your clinic server and is filed into the patient's case the next time Ortho Assess is open on any device signed in with ☁️.</div>
+  <label class="f">1 · Address (copy)<input id="scUrl" readonly class="btn" onclick="this.select()"></label>
+  <label class="f">2 · Key — keep it private (copy)<input id="scKey" readonly class="btn" onclick="this.select()"></label>
+  <div class="row"><button class="btn sm" id="scCopyUrl">Copy address</button><button class="btn sm" id="scCopyKey">Copy key</button></div>
+  <ol class="note" style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
+    <li>Open the <b>Shortcuts</b> app → <b>+</b> (new shortcut). Name it <b>Send to Ortho Assess</b>.</li>
+    <li>Tap the <b>ⓘ</b> (details) at the bottom → turn on <b>Show in Share Sheet</b> → Done. At the top, where it says "Receive <i>Any</i> input from Share Sheet", tap <i>Any</i> and keep only <b>PDFs</b> (and <b>Files</b>).</li>
+    <li>Add the action <b>Get Contents of URL</b>. Tap <i>URL</i> and paste the <b>address</b>.</li>
+    <li>Tap the arrow (›) on that action: <b>Method</b> → <b>POST</b>. <b>Headers</b> → Add new header: key <b>Authorization</b>, value: paste the <b>key</b> (it starts with "Bearer oa_"). Add another header: key <b>X-File-Name</b>, value: tap and choose <b>Shortcut Input</b> → tap it again → <b>Name</b>.</li>
+    <li><b>Request Body</b> → <b>File</b> → tap <i>File</i> → choose <b>Shortcut Input</b>.</li>
+    <li>Add the action <b>Show Notification</b> with the text <b>Sent to Ortho Assess</b>. Tap Done.</li>
+  </ol>
+  <div class="note">Test it: in WhatsApp open any report PDF → Share → scroll the app row or tap <i>More</i> → Send to Ortho Assess. Then open Ortho Assess — it shows the report being filed. Made a mistake or lost the phone? Make a new key here; the old one stops working.</div>
+  <button class="btn" onclick="this.closest('dialog').close()">Close</button>
+</div></dialog>
 <dialog id="syncDlg"><div style="padding:16px;display:flex;flex-direction:column;gap:10px;width:min(420px,calc(100vw - 32px))">
   <b>☁️ Cases on any device</b>
   <div class="note" id="syncInfo"></div>
@@ -509,7 +526,8 @@ dialog::backdrop{background:#000a}
     <details><summary class="note">Server address</summary><input class="btn" id="syncUrl" style="width:100%" placeholder="https://clinicapi.handraldentistry.com"></details>
     <button class="btn primary" id="syncGo">Sign in</button>
   </div>
-  <div id="syncOut" class="row"><button class="btn primary" id="syncRun">⟳ Sync now</button><button class="btn" id="syncOff">Sign out</button></div>
+  <div id="syncOut" style="display:flex;flex-direction:column;gap:8px"><div class="row"><button class="btn primary" id="syncRun">⟳ Sync now</button><button class="btn" id="syncOff">Sign out</button></div>
+    <button class="btn" id="scBtn">📲 One tap from WhatsApp (iPhone shortcut)</button></div>
   <button class="btn" onclick="this.closest('dialog').close()">Close</button>
 </div></dialog>
 
@@ -643,7 +661,15 @@ function syncNow(first){if(!sy.tok)return Promise.resolve();if(syncBusy)return s
     if(first&&cur&&syncBlank(cur)&&cases.length>1&&reopen==null){const e=cur;await DB.del(e.id);cases=cases.filter(c=>c!==e);reopen='gone'}
     if(reopen==='gone'){cur=null;if(cases.length)await openCase(cases.sort((a,b)=>(b.updated||b.created)-(a.updated||a.created))[0]);else await newCase()}
     else if(reopen){cur=null;await openCase(reopen)}else renderCaseSel();
-    lsSet('oa-sync-at',String(Date.now()));setSync('ok')}catch(e){setSync('err',e.message)}finally{syncBusy=null}})();return syncBusy}
+    lsSet('oa-sync-at',String(Date.now()));setSync('ok')}catch(e){setSync('err',e.message)}finally{syncBusy=null;setTimeout(syncInbox,0)}})();return syncBusy}
+/* reports sent with the iPhone "Send to Ortho Assess" shortcut wait in the clinic server's inbox; collect and file them */
+let inboxBusy=false;
+async function syncInbox(){if(!sy.tok||inboxBusy)return;inboxBusy=true;try{const r=await syncApi('/api/ortho/inbox');lsSet('oa-inbox-key',r.has_key?'1':null);if(!r.items.length)return;
+    const files=[],ids=[];for(const it of r.items){try{const f=await fetch(sy.url+'/api/ortho/inbox/file?id='+encodeURIComponent(it.id),{headers:{Authorization:'Bearer '+sy.tok}});if(!f.ok)continue;files.push(new File([await f.blob()],it.name));ids.push(it.id)}catch(e){}}
+    if(files.length){await xrImport(files);await syncApi('/api/ortho/inbox/done',{method:'POST',json:{ids}})}}catch(e){}finally{inboxBusy=false}}
+async function inboxSetup(){if(lsGet('oa-inbox-key')&&!confirm('Make a new key? The shortcut on your phone then needs the new key (the old one stops working).'))return;
+  let k;try{k=(await syncApi('/api/ortho/inbox-key',{method:'POST',json:{}})).key}catch(e){return toast('Could not make the key: '+e.message)}lsSet('oa-inbox-key','1');
+  $('#scKey').value='Bearer '+k;$('#scUrl').value=sy.url+'/api/ortho/inbox';$('#syncDlg').close();$('#scDlg').showModal()}
 function syncNoteDelete(c){if(!sy.tok&&!syncJ('oa-sync-pushed',{})[c.id])return;const d=syncJ('oa-sync-del',[]);d.push({id:c.id,updated:Date.now(),keys:blobRefs(c).map(([o,p])=>o[p]).filter(Boolean)});lsSet('oa-sync-del',JSON.stringify(d))}
 function renderSyncDlg(){const on=!!sy.tok;$('#syncIn').hidden=on;$('#syncOut').hidden=!on;const at=+lsGet('oa-sync-at'),err=lsGet('oa-sync-err');
   $('#syncInfo').innerHTML=on?`Signed in as <b>${esc(sy.user||'')}</b>. ${cases.filter(c=>!syncBlank(c)).length} case(s) on this device.${at?' Last synced '+new Date(at).toLocaleString()+'.':''}${err?`<br><span class="tag t-bad">${esc(err)}</span>`:''}<br>Every phone and computer signed in with this login sees the same cases. Cases are kept on the clinic server and on each signed-in device.`
@@ -2430,7 +2456,8 @@ addEventListener('pagehide',()=>saveNow());document.addEventListener('visibility
   if(!cases.length)await newCase();else await openCase(cases.find(c=>c.id===last)||cases[0]);
   takeShared();
   $('#syncBtn').onclick=()=>{renderSyncDlg();$('#syncDlg').showModal()};$('#syncGo').onclick=syncLogin;$('#syncPw').onkeydown=e=>{if(e.key==='Enter')syncLogin()};
-  $('#syncRun').onclick=async()=>{await syncNow();renderSyncDlg();toast(lsGet('oa-sync-err')?'Sync problem: '+lsGet('oa-sync-err'):'Synced')};$('#syncOff').onclick=syncLogout;
+  $('#syncRun').onclick=async()=>{await syncNow();renderSyncDlg();toast(lsGet('oa-sync-err')?'Sync problem: '+lsGet('oa-sync-err'):'Synced')};$('#syncOff').onclick=syncLogout;$('#scBtn').onclick=inboxSetup;
+  for(const[b,i]of[['scCopyUrl','scUrl'],['scCopyKey','scKey']])$('#'+b).onclick=async()=>{const v=$('#'+i).value;try{await navigator.clipboard.writeText(v);toast('Copied')}catch(e){$('#'+i).select();toast('Select and copy it')}};
   setSync();if(sy.tok)syncNow();setInterval(()=>{if(document.visibilityState==='visible')syncNow()},90000);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncNow()});
   window.OA={cephView,mesh,analyze:()=>analyze(cur),cephMeasures:()=>cephMeasures(cur),get cur(){return cur}}})();
