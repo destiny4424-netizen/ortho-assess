@@ -517,6 +517,21 @@ dialog::backdrop{background:#000a}
   <div class="note">Test it: in WhatsApp open any report PDF → Share → scroll the app row or tap <i>More</i> → Send to Ortho Assess. Then open Ortho Assess — it shows the report being filed. Made a mistake or lost the phone? Make a new key here; the old one stops working.</div>
   <button class="btn" onclick="this.closest('dialog').close()">Close</button>
 </div></dialog>
+<dialog id="mlDlg"><div style="padding:16px;display:flex;flex-direction:column;gap:10px;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:auto">
+  <b>📧 Email a report → assessment comes back by email</b>
+  <div class="note">Send or forward a lateral ceph / OPG report PDF <b>to your own Gmail address</b> (from that same address). Within about 5 minutes your clinic server reads it, Claude AI traces the ceph and stages the vertebrae, the measurements are calculated, the OPG is read, and a report with the diagnosis and treatment plan comes back as a reply. The X-rays are also filed into the patient's case here. Only emails you send to yourself are read.</div>
+  <div id="mlStatus" class="note"></div>
+  <label class="f">Your Gmail address<input id="mlEmail" class="btn" type="email" autocomplete="email" placeholder="you@gmail.com"></label>
+  <label class="f">Gmail app password<input id="mlPw" class="btn" type="password" autocomplete="off" placeholder="16 letters from Google (leave empty to keep the saved one)"></label>
+  <details class="note"><summary>How to get the app password (2 minutes)</summary><ol style="margin:6px 0;padding-left:18px">
+    <li>Open <b>myaccount.google.com</b> → <b>Security</b> → turn on <b>2-Step Verification</b> if it is off.</li>
+    <li>Open <b>myaccount.google.com/apppasswords</b>, type the name <b>Ortho Assess</b>, tap <b>Create</b>.</li>
+    <li>Copy the 16-letter password and paste it above. (It only lets the server read your mail and send the reply; you can delete it there any time.)</li></ol></details>
+  <label class="f">Claude AI key for the server <span class="muted" id="mlKeyState"></span><input id="mlKey" class="btn" type="password" autocomplete="off" placeholder="sk-ant-… (leave empty to keep the saved one)"></label>
+  <label class="note"><input type="checkbox" id="mlOn"> Turn on</label>
+  <div class="row"><button class="btn primary" id="mlSave">Save and test</button><button class="btn" onclick="this.closest('dialog').close()">Close</button></div>
+  <div id="mlRecent" class="note"></div>
+</div></dialog>
 <dialog id="syncDlg"><div style="padding:16px;display:flex;flex-direction:column;gap:10px;width:min(420px,calc(100vw - 32px))">
   <b>☁️ Cases on any device</b>
   <div class="note" id="syncInfo"></div>
@@ -527,7 +542,8 @@ dialog::backdrop{background:#000a}
     <button class="btn primary" id="syncGo">Sign in</button>
   </div>
   <div id="syncOut" style="display:flex;flex-direction:column;gap:8px"><div class="row"><button class="btn primary" id="syncRun">⟳ Sync now</button><button class="btn" id="syncOff">Sign out</button></div>
-    <button class="btn" id="scBtn">📲 One tap from WhatsApp (iPhone shortcut)</button></div>
+    <button class="btn" id="scBtn">📲 One tap from WhatsApp (iPhone shortcut)</button>
+    <button class="btn" id="mlBtn">📧 Email a report PDF → get the assessment back</button></div>
   <button class="btn" onclick="this.closest('dialog').close()">Close</button>
 </div></dialog>
 
@@ -667,6 +683,16 @@ let inboxBusy=false;
 async function syncInbox(){if(!sy.tok||inboxBusy)return;inboxBusy=true;try{const r=await syncApi('/api/ortho/inbox');lsSet('oa-inbox-key',r.has_key?'1':null);if(!r.items.length)return;
     const files=[],ids=[];for(const it of r.items){try{const f=await fetch(sy.url+'/api/ortho/inbox/file?id='+encodeURIComponent(it.id),{headers:{Authorization:'Bearer '+sy.tok}});if(!f.ok)continue;files.push(new File([await f.blob()],it.name));ids.push(it.id)}catch(e){}}
     if(files.length){await xrImport(files);await syncApi('/api/ortho/inbox/done',{method:'POST',json:{ids}})}}catch(e){}finally{inboxBusy=false}}
+/* reports by email: the clinic server reads report PDFs you send to yourself and replies with the assessment */
+function mlShow(st){$('#mlEmail').value=st.email||$('#mlEmail').value;$('#mlOn').checked=!!st.on;$('#mlKeyState').textContent=st.ai_key?'(saved)':'(not set yet)';
+  $('#mlPw').placeholder=st.has_password?'saved — leave empty to keep it':'16 letters from Google';
+  const when=st.last_check?new Date(st.last_check*1000).toLocaleString():'not yet';
+  $('#mlStatus').innerHTML=st.on?`<span class="tag ${st.last_error?'t-warn':'t-ok'}">${st.last_error?esc(st.last_error):'On'}</span> Last checked: ${esc(when)}${st.missing&&st.missing.length?'<br>The server is still installing: '+esc(st.missing.join(', '))+' (a few minutes).':''}`:'Off.';
+  $('#mlRecent').innerHTML=(st.recent||[]).length?'<b>Recent</b><br>'+st.recent.map(r=>`${esc(new Date(r.at*1000).toLocaleString())} — ${esc(r.subject||'(no subject)')}: ${esc(r.result)}`).join('<br>'):''}
+async function mlOpen(){$('#syncDlg').close();$('#mlDlg').showModal();$('#mlStatus').textContent='Loading…';try{mlShow(await syncApi('/api/ortho/mail'))}catch(e){$('#mlStatus').textContent=/doctor/i.test(e.message)?'Only the doctor\'s login can set this up.':'Could not load: '+e.message}}
+async function mlSave(){const b=$('#mlSave');b.disabled=true;try{const k=$('#mlKey').value.trim();if(k){await syncApi('/api/ai-key',{method:'POST',json:{key:k}});$('#mlKey').value=''}
+    const st=await syncApi('/api/ortho/mail',{method:'POST',json:{email:$('#mlEmail').value.trim(),password:$('#mlPw').value,on:$('#mlOn').checked}});$('#mlPw').value='';mlShow(st);
+    toast(st.on?(st.ai_key?'Saved — send a report PDF to yourself to try it':'Saved — add the Claude AI key to get reports'):'Saved (off)')}catch(e){toast(e.message)}finally{b.disabled=false}}
 async function inboxSetup(){if(lsGet('oa-inbox-key')&&!confirm('Make a new key? The shortcut on your phone then needs the new key (the old one stops working).'))return;
   let k;try{k=(await syncApi('/api/ortho/inbox-key',{method:'POST',json:{}})).key}catch(e){return toast('Could not make the key: '+e.message)}lsSet('oa-inbox-key','1');
   $('#scKey').value='Bearer '+k;$('#scUrl').value=sy.url+'/api/ortho/inbox';$('#syncDlg').close();$('#scDlg').showModal()}
@@ -2458,7 +2484,7 @@ addEventListener('pagehide',()=>saveNow());document.addEventListener('visibility
   if(!cases.length)await newCase();else await openCase(cases.find(c=>c.id===last)||cases[0]);
   takeShared();
   $('#syncBtn').onclick=()=>{renderSyncDlg();$('#syncDlg').showModal()};$('#syncGo').onclick=syncLogin;$('#syncPw').onkeydown=e=>{if(e.key==='Enter')syncLogin()};
-  $('#syncRun').onclick=async()=>{await syncNow();renderSyncDlg();toast(lsGet('oa-sync-err')?'Sync problem: '+lsGet('oa-sync-err'):'Synced')};$('#syncOff').onclick=syncLogout;$('#scBtn').onclick=inboxSetup;
+  $('#syncRun').onclick=async()=>{await syncNow();renderSyncDlg();toast(lsGet('oa-sync-err')?'Sync problem: '+lsGet('oa-sync-err'):'Synced')};$('#syncOff').onclick=syncLogout;$('#scBtn').onclick=inboxSetup;$('#mlBtn').onclick=mlOpen;$('#mlSave').onclick=mlSave;
   for(const[b,i]of[['scCopyUrl','scUrl'],['scCopyKey','scKey']])$('#'+b).onclick=async()=>{const v=$('#'+i).value;try{await navigator.clipboard.writeText(v);toast('Copied')}catch(e){$('#'+i).select();toast('Select and copy it')}};
   setSync();if(sy.tok)syncNow();setInterval(()=>{if(document.visibilityState==='visible')syncNow()},90000);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncNow()});
